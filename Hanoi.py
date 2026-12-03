@@ -17,13 +17,13 @@ RECENT_WINDOW = 30
 
 # ชุดเลขประจำวันตั้งต้นจากไฟล์เดิม
 DEFAULT_DAILY_NUMBERS = {
-    "Monday": "921468",
-    "Tuesday": "124670",
-    "Wednesday": "456139",
-    "Thursday": "546013",
-    "Friday": "978563",
+    "Monday": "974520",
+    "Tuesday": "794286",
+    "Wednesday": "437560",
+    "Thursday": "978563",
+    "Friday": "865032",
     "Saturday": "823107",
-    "Sunday": "234809",
+    "Sunday": "274809",
 }
 
 DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
