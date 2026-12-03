@@ -21,7 +21,7 @@ DEFAULT_DAILY_NUMBERS = {
     "Tuesday": "794286",
     "Wednesday": "437560",
     "Thursday": "978563",
-    "Friday": "865032",
+    "Friday": "546013",
     "Saturday": "823107",
     "Sunday": "274809",
 }
