@@ -15,15 +15,14 @@ DAILY_CONFIG_FILE = "daily_numbers.json"
 MIN_HISTORY_FOR_DYNAMIC_WEIGHT = 10
 RECENT_WINDOW = 30
 
-# ชุดเลขประจำวันตั้งต้นจากไฟล์เดิม
 DEFAULT_DAILY_NUMBERS = {
-    "Monday":    "459781",
-    "Tuesday":   "963840",
-    "Wednesday": "698741",
-    "Thursday":  "245198",
-    "Friday":    "761432",
-    "Saturday":  "094756",
-    "Sunday":    "678304"
+    "Monday": "974520",
+    "Tuesday": "794286",
+    "Wednesday": "437560",
+    "Thursday": "978563",
+    "Friday": "865032",
+    "Saturday": "823107",
+    "Sunday": "274809",
 }
 
 DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
