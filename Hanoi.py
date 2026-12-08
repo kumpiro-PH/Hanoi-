@@ -28,6 +28,7 @@ DEFAULT_DAILY_NUMBERS = {
 DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAILY_MODES = ["Manual", "Hybrid", "Dynamic"]
 
+
 def load_daily_config():
     """โหลดเลขประจำวันและโหมดจาก JSON; หากไม่มีไฟล์ให้ใช้ค่าเริ่มต้น"""
     config = {"mode": "Hybrid", "numbers": DEFAULT_DAILY_NUMBERS.copy()}
@@ -47,11 +48,20 @@ def load_daily_config():
             pass
     return config
 
+
 def save_daily_config(config):
     """บันทึกเลขประจำวันเป็น JSON โดยเก็บเลขเป็นข้อความเพื่อรักษาเลข 0 นำหน้า"""
     payload = {"mode": config.get("mode", "Hybrid"), "numbers": config.get("numbers", {})}
     with open(DAILY_CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def sync_daily_config(config):
+    """บันทึกและซิงก์ค่า DAILY_CONFIG ในหน่วยความจำให้เป็นปัจจุบัน"""
+    global DAILY_CONFIG
+    save_daily_config(config)
+    DAILY_CONFIG = load_daily_config()
+
 
 DAILY_CONFIG = load_daily_config()
 
@@ -107,7 +117,6 @@ def initialize_csv():
         pd.DataFrame(initial_data, columns=[
             "date", "special", "first_prize", "top_3", "bottom_2"
         ]).to_csv(CSV_FILE, index=False, encoding="utf-8-sig")
-        print(f"สร้าง {CSV_FILE} เริ่มต้นแล้ว")
 
 
 def normalize_history(df):
@@ -119,7 +128,7 @@ def normalize_history(df):
             out[col] = ""
         out[col] = out[col].fillna("").astype(str).str.strip()
 
-    # Keep leading zeros and fixed digit widths in every prize field.
+    # รักษาเลข 0 ด้านหน้าและความยาวหลักให้คงที่ทุกช่องรางวัล
     for col in ("special", "first_prize"):
         out[col] = out[col].apply(lambda x: zfill_num(x, 5) if x else "")
     out["top_3"] = out["top_3"].apply(lambda x: zfill_num(x, 3) if x else "000")
@@ -190,7 +199,7 @@ def get_transformations(top_3_str, bottom_2_str="00"):
 
 
 def calculate_dynamic_daily(day, history=None, manual_base=None):
-    """คำนวณ Daily Number จาก History โดยไม่แก้ไขค่า Manual ที่บันทึกไว้."""
+    """คำนวณ Daily Number จาก History โดยไม่แก้ไขค่า Manual ที่บันทึกไว้"""
     base = manual_base or DEFAULT_DAILY_NUMBERS.get(day, "000000")
     if history is None or len(history) < MIN_HISTORY_FOR_DYNAMIC_WEIGHT:
         return base
@@ -207,18 +216,19 @@ def calculate_dynamic_daily(day, history=None, manual_base=None):
     ordered = sorted(score, key=lambda digit: (-score[digit], digit))
     return "".join(ordered[:6])
 
+
 def daily_number_for_day(day, history=None):
-    """คืนค่า Daily Number ตามโหมด Manual / Hybrid / Dynamic ที่ผู้ใช้บันทึกไว้."""
-    manual = DAILY_CONFIG.get("numbers", DEFAULT_DAILY_NUMBERS).get(
+    """คืนค่า Daily Number ตามโหมด Manual / Hybrid / Dynamic ที่ผู้ใช้บันทึกไว้"""
+    config = load_daily_config()
+    manual = config.get("numbers", DEFAULT_DAILY_NUMBERS).get(
         day, DEFAULT_DAILY_NUMBERS.get(day, "000000")
     )
-    mode = DAILY_CONFIG.get("mode", "Hybrid")
+    mode = config.get("mode", "Hybrid")
     dynamic = calculate_dynamic_daily(day, history, manual)
 
     if mode == "Dynamic":
         return dynamic
     if mode == "Hybrid":
-        # ให้เลข Manual มาก่อน แล้วเติมเลขที่ไม่ซ้ำจาก Dynamic จนครบ 6 ตัว
         merged = list(dict.fromkeys(manual))
         for digit in dynamic:
             if digit not in merged:
@@ -248,7 +258,7 @@ def formula_candidates(base_t3, base_b2, next_day, history=None):
 
 
 def evaluate_formula(formula, trans, daily, actual_t3, actual_b2):
-    """วัด Hit แบบละเอียด ไม่ใช้กฎ 'มีเลข 1 ตัวก็ Hit'."""
+    """วัด Hit แบบละเอียด"""
     t3 = zfill_num(actual_t3, 3)
     b2 = zfill_num(actual_b2, 2)
 
@@ -281,7 +291,7 @@ def evaluate_formula(formula, trans, daily, actual_t3, actual_b2):
 
 
 def exact_pattern_score(formula, trans, daily, actual_t3, actual_b2):
-    """คะแนนเสริม 0-1 สำหรับความตรงของ pattern/ตำแหน่ง."""
+    """คะแนนเสริม 0-1 สำหรับความตรงของ pattern/ตำแหน่ง"""
     t3 = zfill_num(actual_t3, 3)
     b2 = zfill_num(actual_b2, 2)
 
@@ -293,7 +303,6 @@ def exact_pattern_score(formula, trans, daily, actual_t3, actual_b2):
     if formula == "Shift +2":
         return float(t3 == trans["shifted"]), float(b2 == trans["shifted"][-2:])
     if formula == "Daily 6-Digit":
-        # วัดจำนวน digit ที่อยู่ใน Daily / 3 และ / 2
         return len(set(t3) & set(daily)) / 3.0, len(set(b2) & set(daily)) / 2.0
     return 0.0, 0.0
 
@@ -311,10 +320,12 @@ def backtest_dataframe(df):
         trans = get_transformations(prev["top_3"], prev["bottom_2"])
 
         for formula in FORMULAS:
-            hit3, hit2 = evaluate_formula(formula, trans, daily,
-                                          actual["top_3"], actual["bottom_2"])
-            exact3, exact2 = exact_pattern_score(formula, trans, daily,
-                                                 actual["top_3"], actual["bottom_2"])
+            hit3, hit2 = evaluate_formula(
+                formula, trans, daily, actual["top_3"], actual["bottom_2"]
+            )
+            exact3, exact2 = exact_pattern_score(
+                formula, trans, daily, actual["top_3"], actual["bottom_2"]
+            )
             rows.append({
                 "date": actual["date"],
                 "weekday": day,
@@ -333,7 +344,6 @@ def formula_ranking(df):
         return pd.DataFrame()
 
     result = []
-    total = bt.groupby("formula").size()
     for formula in FORMULAS:
         x = bt[bt["formula"] == formula]
         n = len(x)
@@ -341,7 +351,6 @@ def formula_ranking(df):
         hit2 = x["hit_2d"].sum()
         avg_exact3 = x["exact_3d"].mean()
         avg_exact2 = x["exact_2d"].mean()
-        # Composite ใช้สำหรับจัดอันดับ ไม่ใช่โอกาสถูกรางวัลจริง
         composite = (
             0.40 * (hit3 / n) +
             0.35 * (hit2 / n) +
@@ -367,7 +376,6 @@ def dynamic_weights(df):
 
     weights = {}
     for _, row in ranking.iterrows():
-        # Base 1.0 + performance premium; จำกัดไม่ให้สูตรเดียวครองระบบ
         w = 0.5 + row["Composite"] / 50.0
         weights[row["Formula"]] = max(0.5, min(3.0, w))
     return weights
@@ -378,7 +386,7 @@ def digit_scores(df, next_day):
         return {str(i): 0.0 for i in range(10)}, {}, "000000"
 
     latest = df.loc[df["dt"].idxmax()]
-    candidates, daily, trans = formula_candidates(
+    candidates, daily, _ = formula_candidates(
         latest["top_3"], latest["bottom_2"], next_day, df
     )
     weights = dynamic_weights(df)
@@ -389,7 +397,6 @@ def digit_scores(df, next_day):
         for digit in candidates[formula]:
             scores[str(digit)] += w
 
-    # Frequency ล่าสุดเป็นตัวช่วยเล็กน้อย ไม่ให้ history เก่าครองทั้งหมด
     recent = df.tail(min(20, len(df)))
     freq = Counter()
     for _, row in recent.iterrows():
@@ -412,15 +419,11 @@ def generate_prediction(df, next_day):
     rong = ordered[1:4]
     kan = ordered[4:7]
 
-    # 2D เน้น + กลับ
     pairs = []
     for r in rong:
         pairs.extend([den + r, r + den])
     pairs = list(dict.fromkeys(pairs))
 
-    # 3D AI แบบไม่กลับตำแหน่ง:
-    # หลักที่ 1 = เลขเด่น, หลักที่ 2 = เลขรอง, หลักที่ 3 = เลขกัน
-    # ตัวอย่าง 8 / 2-6-1 / 9-3-4 => 829, 823, 824, 869, ...
     triples = [den + r + k for r in rong for k in kan]
     triples = sorted(
         dict.fromkeys(triples),
@@ -447,8 +450,6 @@ def generate_prediction(df, next_day):
     }
 
 
-
-
 # ================================================================
 # STREAMLIT WEB APP
 # ================================================================
@@ -458,8 +459,6 @@ st.set_page_config(
     layout="wide",
 )
 
-DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday",
-              "Friday", "Saturday", "Sunday"]
 DAY_TH = {
     "Monday": "วันจันทร์",
     "Tuesday": "วันอังคาร",
@@ -507,7 +506,6 @@ def render_prediction(df):
         return
 
     st.subheader(f"ผลวิเคราะห์ {DAY_TH[selected_day]} — Daily Number: `{pred['daily']}`")
-    # แสดงผลวิเคราะห์ 3 บรรทัด โดยวางคะแนนต่อท้ายเลขเด่น
     st.markdown(f"### 🎯 เลขเด่น : {pred['den']}  ({pred['scores'][pred['den']]:.2f})")
     st.markdown(f"### 🥈 เลขรอง : {' - '.join(pred['rong'])}")
     st.markdown(f"### 🛡️ เลขกัน : {' - '.join(pred['kan'])}")
@@ -540,7 +538,7 @@ def render_prediction(df):
             [{"Formula": k, "Weight": round(v, 3)}
              for k, v in sorted(pred["weights"].items(), key=lambda x: x[1], reverse=True)]
         )
-        st.dataframe(weight_df, use_container_width=True, hide_index=True)
+        st.dataframe(weight_df, width="stretch", hide_index=True)
 
     st.caption("ผลวิเคราะห์เป็นการจัดอันดับจากสูตรและสถิติย้อนหลัง ไม่ใช่การรับประกันผลรางวัล")
 
@@ -563,7 +561,7 @@ def main():
             data=export_df.to_csv(index=False, encoding="utf-8-sig"),
             file_name="history_hanoi.csv",
             mime="text/csv",
-            use_container_width=True,
+            width="stretch",
         )
         st.divider()
         uploaded = st.file_uploader("อัปโหลด CSV เพื่อกู้คืน / แทนที่ฐานข้อมูล", type=["csv"])
@@ -575,15 +573,14 @@ def main():
                 if missing:
                     st.error("ไฟล์ CSV ขาดคอลัมน์: " + ", ".join(missing))
                 else:
-                    if st.button("ยืนยันนำเข้าและแทนที่ฐานข้อมูล", type="primary"):
-                        imported["dt"] = imported["date"].apply(parse_thai_date)
-                        imported = imported.dropna(subset=["dt"]).copy()
-                        imported["top_3"] = imported["top_3"].apply(lambda x: zfill_num(x, 3))
-                        imported["bottom_2"] = imported["bottom_2"].apply(lambda x: zfill_num(x, 2))
-                        imported = imported.sort_values("dt", ascending=False)
-                        save_history(imported)
-                        st.success(f"นำเข้าสำเร็จ {len(imported)} งวด")
-                        st.rerun()
+                    if st.button("ยืนยันนำเข้าและแทนที่ฐานข้อมูล", type="primary", width="stretch"):
+                        normalized = normalize_history(imported)
+                        if normalized.empty:
+                            st.error("ไม่พบข้อมูลวันที่ที่ถูกต้องในไฟล์ CSV")
+                        else:
+                            save_history(normalized)
+                            st.success(f"นำเข้าสำเร็จ {len(normalized)} งวด")
+                            st.rerun()
             except Exception as exc:
                 st.error(f"อ่านไฟล์ CSV ไม่สำเร็จ: {exc}")
 
@@ -623,7 +620,7 @@ def main():
                 with c2:
                     first_prize = st.text_input("รางวัลที่ 1 (5 หลัก)", max_chars=5)
                     bottom2 = st.text_input("เลข 2 ตัวล่าง (2 หลัก) *", max_chars=2)
-                submitted = st.form_submit_button("💾 บันทึกผลรางวัล", type="primary", use_container_width=True)
+                submitted = st.form_submit_button("💾 บันทึกผลรางวัล", type="primary", width="stretch")
 
             if submitted:
                 parsed = parse_thai_date(date_value)
@@ -645,26 +642,33 @@ def main():
                     raw = pd.concat([new_row, raw], ignore_index=True)
                     raw["dt"] = raw["date"].apply(parse_thai_date)
                     raw = raw.dropna(subset=["dt"]).drop_duplicates(subset=["date"], keep="first")
-                    raw = raw.sort_values("dt", ascending=False)
                     save_history(raw)
                     st.success(f"บันทึกผลรางวัลวันที่ {date_value} สำเร็จ")
                     st.rerun()
 
         with delete_col:
             st.subheader("🗑️ ลบงวดล่าสุด")
-            if df_desc.empty:
+            if df.empty:
                 st.info("ไม่มีข้อมูลให้ลบ")
             else:
                 st.dataframe(
                     df_desc[["date", "top_3", "bottom_2", "weekday_en"]].head(5),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
-                latest_row = df_desc.iloc[0]
-                confirm_delete = st.checkbox(f"ยืนยันลบงวด {latest_row['date']}")
-                if st.button("ลบงวดล่าสุด", type="secondary", disabled=not confirm_delete, use_container_width=True):
-                    save_history(df_desc.iloc[1:].copy())
-                    st.success(f"ลบงวด {latest_row['date']} แล้ว")
+                latest_idx = df["dt"].idxmax()
+                latest_dt = df.loc[latest_idx, "dt"]
+                latest_date_str = df.loc[latest_idx, "date"]
+                confirm_delete = st.checkbox(f"ยืนยันลบงวด {latest_date_str}")
+                if st.button(
+                    "ลบงวดล่าสุด",
+                    type="secondary",
+                    disabled=not confirm_delete,
+                    width="stretch",
+                ):
+                    remaining = df[df["dt"] != latest_dt].copy()
+                    save_history(remaining)
+                    st.success(f"ลบงวด {latest_date_str} แล้ว")
                     st.rerun()
 
     with tab3:
@@ -673,7 +677,7 @@ def main():
             st.warning("ต้องมีอย่างน้อย 2 งวดเพื่อทำ Backtest")
         else:
             ranking = formula_ranking(df)
-            st.dataframe(ranking, use_container_width=True, hide_index=True)
+            st.dataframe(ranking, width="stretch", hide_index=True)
             st.caption(
                 "Hit% คือการมีเลขจากสูตรอยู่ในผลจริง; Exact% เป็นคะแนนความตรงของ Pattern "
                 "ไม่ใช่โอกาสหรือการรับประกันถูกรางวัล"
@@ -683,7 +687,7 @@ def main():
             bt = backtest_dataframe(df)
             selected_formulas = st.multiselect("เลือกสูตรที่ต้องการดู", FORMULAS, default=[])
             shown = bt[bt["formula"].isin(selected_formulas)] if selected_formulas else bt
-            st.dataframe(shown.iloc[::-1].head(200), use_container_width=True, hide_index=True)
+            st.dataframe(shown.iloc[::-1].head(200), width="stretch", hide_index=True)
             st.download_button(
                 "⬇️ ดาวน์โหลด Backtest CSV",
                 data=bt.to_csv(index=False, encoding="utf-8-sig"),
@@ -697,7 +701,7 @@ def main():
             st.info("ยังไม่มีประวัติผลรางวัล")
         else:
             columns = ["date", "weekday_en", "special", "first_prize", "top_3", "bottom_2"]
-            st.dataframe(df_desc[columns], use_container_width=True, hide_index=True)
+            st.dataframe(df_desc[columns], width="stretch", hide_index=True)
 
     with tab5:
         st.subheader("📅 ตั้งค่าเลขประจำวัน (Daily Number)")
@@ -721,7 +725,7 @@ def main():
                         max_chars=6,
                         key=f"daily_edit_{day}"
                     )
-            save_daily = st.form_submit_button("💾 บันทึกเลขประจำวัน", type="primary", use_container_width=True)
+            save_daily = st.form_submit_button("💾 บันทึกเลขประจำวัน", type="primary", width="stretch")
 
         if save_daily:
             invalid = [DAY_TH[d] for d, value in edited_numbers.items()
@@ -734,7 +738,7 @@ def main():
                     "numbers": {d: edited_numbers[d].strip() for d in DAYS_ORDER}
                 }
                 try:
-                    save_daily_config(new_config)
+                    sync_daily_config(new_config)
                     st.success("บันทึกเลขประจำวันทั้ง 7 วันเรียบร้อยแล้ว")
                     st.rerun()
                 except OSError as exc:
@@ -755,17 +759,17 @@ def main():
                 "เลขที่ Prediction ใช้": active_value,
                 "โหมด": display_config["mode"]
             })
-        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(summary_rows), width="stretch", hide_index=True)
 
         st.download_button(
             "⬇️ ดาวน์โหลดสำรองการตั้งค่า Daily Number (JSON)",
             data=json.dumps(display_config, ensure_ascii=False, indent=2),
             file_name="daily_numbers.json",
             mime="application/json",
-            use_container_width=True
+            width="stretch",
         )
         uploaded_daily = st.file_uploader("กู้คืนการตั้งค่า Daily Number จาก JSON", type=["json"], key="daily_config_upload")
-        if uploaded_daily is not None and st.button("นำเข้าการตั้งค่า Daily Number", key="restore_daily_config"):
+        if uploaded_daily is not None and st.button("นำเข้าการตั้งค่า Daily Number", key="restore_daily_config", width="stretch"):
             try:
                 imported_config = json.load(uploaded_daily)
                 imported_numbers = imported_config.get("numbers", {})
@@ -773,8 +777,10 @@ def main():
                     raise ValueError("โหมดไม่ถูกต้อง")
                 if any(not str(imported_numbers.get(d, "")).isdigit() or len(str(imported_numbers.get(d, ""))) != 6 for d in DAYS_ORDER):
                     raise ValueError("ไฟล์ต้องมีเลขครบ 6 หลักสำหรับทั้ง 7 วัน")
-                save_daily_config({"mode": imported_config.get("mode", "Hybrid"),
-                                   "numbers": {d: str(imported_numbers[d]) for d in DAYS_ORDER}})
+                sync_daily_config({
+                    "mode": imported_config.get("mode", "Hybrid"),
+                    "numbers": {d: str(imported_numbers[d]) for d in DAYS_ORDER},
+                })
                 st.success("กู้คืนการตั้งค่าเรียบร้อยแล้ว")
                 st.rerun()
             except (ValueError, TypeError, json.JSONDecodeError, OSError) as exc:
